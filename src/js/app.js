@@ -13,6 +13,7 @@ import {
 const API = 'http://127.0.0.1:47821/api';
 const $ = (selector) => document.querySelector(selector);
 let automations = [], history = [], editingId = null;
+let notifyOnCompletion = true;
 let lang = loadLanguage();
 
 const t = (key, vars) => translate(lang, key, vars);
@@ -148,6 +149,42 @@ function renderSettings() {
   themeSelect.innerHTML = THEMES.map((name) => `<option value="${name}"${name === currentTheme ? ' selected' : ''}>${themeLabel(name)}</option>`).join('');
   const langSelect = $('#lang-select');
   langSelect.innerHTML = LANGUAGES.map((code) => `<option value="${code}"${code === lang ? ' selected' : ''}>${LANG_LABELS[code]}</option>`).join('');
+  renderNotifySetting();
+}
+
+function renderNotifySetting() {
+  const toggle = $('#notify-toggle');
+  const label = $('#notify-toggle-label');
+  if (toggle) toggle.checked = notifyOnCompletion;
+  if (label) label.textContent = t(notifyOnCompletion ? 'settings.enabled' : 'settings.disabled');
+}
+
+async function loadSettings() {
+  try {
+    const data = await request('/settings');
+    notifyOnCompletion = data.notify_on_completion !== false;
+  } catch {
+    notifyOnCompletion = true;
+  }
+  renderNotifySetting();
+}
+
+async function saveNotifySetting(enabled) {
+  const previous = notifyOnCompletion;
+  notifyOnCompletion = enabled;
+  renderNotifySetting();
+  try {
+    const data = await request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ notify_on_completion: enabled }),
+    });
+    notifyOnCompletion = data.notify_on_completion !== false;
+    renderNotifySetting();
+  } catch (error) {
+    notifyOnCompletion = previous;
+    renderNotifySetting();
+    alert(error.message);
+  }
 }
 
 function setLanguage(next) {
@@ -164,6 +201,7 @@ applyStaticStrings(lang);
 renderSettings();
 $('#theme-select').onchange = (event) => applyTheme(event.target.value);
 $('#lang-select').onchange = (event) => setLanguage(event.target.value);
+$('#notify-toggle')?.addEventListener('change', (event) => saveNotifySetting(event.target.checked));
 $('#yaml-close')?.addEventListener('click', () => $('#yaml-dialog').close());
 $('#run-close')?.addEventListener('click', () => $('#run-dialog').close());
 
@@ -234,6 +272,7 @@ async function loadVersion() {
 }
 
 refresh();
+loadSettings();
 loadVersion();
 // Background triggers (file/schedule/interval) record history without user
 // interaction, so refresh while the tab is visible. 5s is a low-frequency

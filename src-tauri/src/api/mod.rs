@@ -43,6 +43,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/history", get(list_history))
         .route("/api/history/{id}", get(get_history))
         .route("/api/schema/automation", get(schema))
+        .route("/api/settings", get(get_settings).put(update_settings))
         .route("/api/version", get(version))
         .merge(workflow_routes)
         .layer(
@@ -230,6 +231,23 @@ async fn schema() -> impl IntoResponse {
         }),
     )
 }
+async fn get_settings(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    match repository::get_app_settings(&state.pool).await {
+        Ok(value) => Json(value).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
+async fn update_settings(
+    State(state): State<Arc<AppState>>,
+    Json(value): Json<repository::AppSettings>,
+) -> impl IntoResponse {
+    match repository::save_app_settings(&state.pool, &value).await {
+        Ok(()) => Json(value).into_response(),
+        Err(error) => error_response(error),
+    }
+}
+
 /// Application version (single source of truth: Cargo package version).
 /// Shown in the Settings view so users can report it with bug reports.
 async fn version() -> impl IntoResponse {
@@ -330,5 +348,40 @@ mod tests {
         assert!(triggers.contains(&serde_json::json!("interval")));
         assert!(triggers.contains(&serde_json::json!("scheduled")));
         assert!(triggers.contains(&serde_json::json!("folder_created")));
+    }
+
+    #[tokio::test]
+    async fn gets_and_updates_notification_settings() {
+        let state = test_state().await;
+        let get_req = Request::builder()
+            .method("GET")
+            .uri("/api/settings")
+            .body(Body::empty())
+            .unwrap();
+        let res = router(Arc::clone(&state)).oneshot(get_req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(payload["notify_on_completion"], serde_json::json!(true));
+
+        let put_req = Request::builder()
+            .method("PUT")
+            .uri("/api/settings")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"notify_on_completion":false}"#))
+            .unwrap();
+        let res = router(Arc::clone(&state)).oneshot(put_req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let get_req2 = Request::builder()
+            .method("GET")
+            .uri("/api/settings")
+            .body(Body::empty())
+            .unwrap();
+        let res2 = router(state).oneshot(get_req2).await.unwrap();
+        assert_eq!(res2.status(), StatusCode::OK);
+        let body2 = axum::body::to_bytes(res2.into_body(), 64 * 1024).await.unwrap();
+        let payload2: serde_json::Value = serde_json::from_slice(&body2).unwrap();
+        assert_eq!(payload2["notify_on_completion"], serde_json::json!(false));
     }
 }

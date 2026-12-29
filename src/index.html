@@ -132,6 +132,17 @@
           </div>
         </div>
         <div class="settings-card">
+          <h3 data-i18n="settings.notifications">Notifications</h3>
+          <p data-i18n="settings.notificationsBody">Show an OS notification when an automation or workflow finishes running.</p>
+          <div class="settings-row">
+            <label for="notify-toggle" data-i18n="settings.notifyOnCompletion">Completion notifications</label>
+            <label class="toggle-field">
+              <input id="notify-toggle" type="checkbox" checked>
+              <span id="notify-toggle-label" data-i18n="settings.enabled">Enabled</span>
+            </label>
+          </div>
+        </div>
+        <div class="settings-card">
           <h3 data-i18n="settings.api">Local API</h3>
           <p data-i18n="settings.apiBody">External AI agents and CLI tools can manage TrigA through the loopback REST API.</p>
           <div class="settings-row">

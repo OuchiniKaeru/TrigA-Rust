@@ -297,16 +297,23 @@ pub async fn run_automation_with_context(
             automation_id: automation.id.clone(),
             automation_name: automation.name.clone(),
             trigger_type: trigger_type.into(),
-            status: final_status.into(),
+            status: final_status.clone(),
             attempt,
             duration_ms: Some((Utc::now() - started).num_milliseconds()),
             result: trigger_target,
-            error: error_message,
+            error: error_message.clone(),
             started_at: started,
             finished_at: Some(Utc::now()),
         },
     )
     .await?;
+    crate::workflow::nodes::notification::notify_completion_if_enabled(
+        &state.pool,
+        &automation.name,
+        &final_status,
+        error_message.as_deref(),
+    )
+    .await;
     // Workflow trigger fan-out (spec 8): linked workflows share the same
     // trigger event. No link => no extra run (no unintended duplication).
     // Linked runs are background jobs; failures here never fail the legacy job.

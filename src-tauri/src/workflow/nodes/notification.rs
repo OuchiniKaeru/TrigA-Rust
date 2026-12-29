@@ -76,7 +76,67 @@ pub fn execute_desktop(
     Ok(out)
 }
 
-fn try_notify(title: &str, message: &str, level: &str) -> bool {
+pub fn format_completion_notification(
+    name: &str,
+    status: &str,
+    error: Option<&str>,
+) -> Option<(String, String, &'static str)> {
+    let display_name = if name.trim().is_empty() { "TrigA" } else { name.trim() };
+    match status {
+        "success" => Some((
+            "TrigA".to_string(),
+            format!("「{display_name}」が完了しました。"),
+            "success",
+        )),
+        "failed" => {
+            let body = match error.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(err) => {
+                    let snippet = crate::workflow::model::truncate_text(err, 160);
+                    format!("「{display_name}」が失敗しました: {snippet}")
+                }
+                None => format!("「{display_name}」が失敗しました。"),
+            };
+            Some(("TrigA".to_string(), body, "error"))
+        }
+        "timeout" => Some((
+            "TrigA".to_string(),
+            format!("「{display_name}」がタイムアウトしました。"),
+            "error",
+        )),
+        _ => None,
+    }
+}
+
+pub async fn notify_completion_if_enabled(
+    pool: &sqlx::SqlitePool,
+    name: &str,
+    status: &str,
+    error: Option<&str>,
+) {
+    let Some((title, message, level)) = format_completion_notification(name, status, error) else {
+        return;
+    };
+    let enabled = crate::storage::repository::get_app_settings(pool)
+        .await
+        .map(|s| s.notify_on_completion)
+        .unwrap_or(true);
+    if !enabled {
+        return;
+    }
+    if std::env::var("TRIGA_DISABLE_NOTIFICATIONS")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let level_owned = level.to_string();
+    let _ = tokio::task::spawn_blocking(move || {
+        try_notify(&title, &message, &level_owned);
+    })
+    .await;
+}
+
+pub fn try_notify(title: &str, message: &str, level: &str) -> bool {
     let mut n = notify_rust::Notification::new();
     n.summary(title).body(message);
     match level {
@@ -92,4 +152,29 @@ fn try_notify(title: &str, message: &str, level: &str) -> bool {
     }
     // Timeouts/DBUS errors are non-fatal for the workflow.
     n.show().is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_completion_messages_and_skips_non_terminal_states() {
+        let ok = format_completion_notification("Backup", "success", None).unwrap();
+        assert_eq!(ok.0, "TrigA");
+        assert!(ok.1.contains("Backup"));
+        assert_eq!(ok.2, "success");
+
+        let failed = format_completion_notification("Sync", "failed", Some("exit 1")).unwrap();
+        assert!(failed.1.contains("Sync"));
+        assert!(failed.1.contains("exit 1"));
+        assert_eq!(failed.2, "error");
+
+        let timeout = format_completion_notification("Job", "timeout", None).unwrap();
+        assert!(timeout.1.contains("Job"));
+        assert_eq!(timeout.2, "error");
+
+        assert!(format_completion_notification("Job", "skipped", None).is_none());
+        assert!(format_completion_notification("Job", "cancelled", None).is_none());
+    }
 }

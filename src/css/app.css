@@ -601,7 +601,7 @@ dialog {
   border: 0;
   border-radius: 12px;
   padding: 0;
-  width: min(480px, calc(100% - 32px));
+  width: min(620px, calc(100% - 32px));
   box-shadow: var(--shadow);
   background: var(--surface);
   color: var(--ink);
@@ -717,6 +717,22 @@ select option {
 
 .settings-row select {
   margin-top: 0;
+}
+
+.settings-row .toggle-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-row .toggle-field input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .api-endpoint {

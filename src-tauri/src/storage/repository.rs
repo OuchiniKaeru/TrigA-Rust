@@ -5,6 +5,21 @@ use uuid::Uuid;
 
 use crate::{core::models::AutomationDefinition, AppError};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AppSettings {
+    pub notify_on_completion: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            notify_on_completion: true,
+        }
+    }
+}
+
+const SETTING_NOTIFY_ON_COMPLETION: &str = "notify_on_completion";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryRecord {
     pub id: String,
@@ -119,6 +134,42 @@ pub async fn list_history(pool: &SqlitePool, limit: u32) -> Result<Vec<HistoryRe
         .collect()
 }
 
+pub async fn get_app_settings(pool: &SqlitePool) -> Result<AppSettings, AppError> {
+    let value = sqlx::query_scalar::<_, String>("SELECT value FROM app_settings WHERE key = ?")
+        .bind(SETTING_NOTIFY_ON_COMPLETION)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| AppError::Storage(error.to_string()))?;
+    let notify_on_completion = value
+        .map(|raw| !matches!(raw.trim().to_ascii_lowercase().as_str(), "false" | "0" | "off" | "no"))
+        .unwrap_or(true);
+    Ok(AppSettings {
+        notify_on_completion,
+    })
+}
+
+pub async fn save_app_settings(
+    pool: &SqlitePool,
+    settings: &AppSettings,
+) -> Result<(), AppError> {
+    let now = Utc::now().to_rfc3339();
+    let value = if settings.notify_on_completion {
+        "true"
+    } else {
+        "false"
+    };
+    sqlx::query(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+    )
+    .bind(SETTING_NOTIFY_ON_COMPLETION)
+    .bind(value)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .map(|_| ())
+    .map_err(|error| AppError::Storage(error.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +214,32 @@ mod tests {
             .unwrap();
         }
         assert_eq!(list_history(&pool, 20).await.unwrap().len(), 20);
+    }
+
+    #[tokio::test]
+    async fn persists_app_settings_with_default_enabled() {
+        let pool = database::connect("sqlite::memory:").await.unwrap();
+        database::migrate(&pool).await.unwrap();
+        assert!(get_app_settings(&pool).await.unwrap().notify_on_completion);
+
+        save_app_settings(
+            &pool,
+            &AppSettings {
+                notify_on_completion: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!get_app_settings(&pool).await.unwrap().notify_on_completion);
+
+        save_app_settings(
+            &pool,
+            &AppSettings {
+                notify_on_completion: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(get_app_settings(&pool).await.unwrap().notify_on_completion);
     }
 }

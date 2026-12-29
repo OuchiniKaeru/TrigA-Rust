@@ -133,6 +133,11 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), AppError> {
             finished_at TEXT
         );
         CREATE INDEX IF NOT EXISTS history_started_at_idx ON execution_history(started_at DESC);
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         "#,
     )
     .execute(pool)

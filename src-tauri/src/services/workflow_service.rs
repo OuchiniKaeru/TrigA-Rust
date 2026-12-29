@@ -221,6 +221,7 @@ async fn run_definition(
     let bg_job_id = job_id.clone();
     let bg_overlap_key = overlap_key.clone();
     let bg_trigger = trigger_type.to_string();
+    let bg_workflow_name = workflow_name.to_string();
     tokio::spawn(async move {
         let mut ctx = RunContext {
             job_id: bg_job_id.clone(),
@@ -249,6 +250,23 @@ async fn run_definition(
                 .bind(&bg_job_id)
                 .execute(&bg_state.pool)
                 .await;
+        }
+        let final_row: Option<(String, Option<String>)> = sqlx::query_as(
+            "SELECT status, error FROM execution_history WHERE job_id = ?",
+        )
+        .bind(&bg_job_id)
+        .fetch_optional(&bg_state.pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some((final_status, final_error)) = final_row {
+            crate::workflow::nodes::notification::notify_completion_if_enabled(
+                &bg_state.pool,
+                &bg_workflow_name,
+                &final_status,
+                final_error.as_deref(),
+            )
+            .await;
         }
         bg_state.scheduler.mark_finished(&bg_overlap_key).await;
     });

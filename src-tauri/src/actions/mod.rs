@@ -127,6 +127,11 @@ where
     I: IntoIterator<Item = &'a str>,
 {
     let mut command = Command::new(executable);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     for arg in args {
         command.arg(expand_variables(arg, context)?);
     }
