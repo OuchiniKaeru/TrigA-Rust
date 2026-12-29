@@ -1,6 +1,16 @@
 use crate::{workflow::context::RunContext, AppError};
 use std::collections::HashMap;
 
+const NOTIFICATION_TIMEOUT_MS: u32 = 5_000;
+
+fn retain_notification_handle_until_closed<T, F>(handle: T, wait_until_closed: F)
+where
+    T: Send + 'static,
+    F: FnOnce(T) + Send + 'static,
+{
+    std::thread::spawn(move || wait_until_closed(handle));
+}
+
 /// notification.log: records a log message as node output (existing logging).
 pub fn execute(
     config: &serde_json::Value,
@@ -138,7 +148,9 @@ pub async fn notify_completion_if_enabled(
 
 pub fn try_notify(title: &str, message: &str, level: &str) -> bool {
     let mut n = notify_rust::Notification::new();
-    n.summary(title).body(message);
+    n.summary(title)
+        .body(message)
+        .timeout(notify_rust::Timeout::Milliseconds(NOTIFICATION_TIMEOUT_MS));
     match level {
         "error" => {
             n.urgency(notify_rust::Urgency::Critical);
@@ -150,13 +162,46 @@ pub fn try_notify(title: &str, message: &str, level: &str) -> bool {
             n.urgency(notify_rust::Urgency::Low);
         }
     }
-    // Timeouts/DBUS errors are non-fatal for the workflow.
-    n.show().is_ok()
+    // Keep the D-Bus sender alive until the desktop notification closes.
+    match n.show() {
+        Ok(handle) => {
+            retain_notification_handle_until_closed(handle, |handle| {
+                handle.on_close(|_| {});
+            });
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::{self, TryRecvError};
+    use std::time::Duration;
+
+    struct DropSignal(mpsc::Sender<()>);
+
+    impl Drop for DropSignal {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    #[test]
+    fn keeps_notification_handle_alive_until_closed() {
+        let (close_tx, close_rx) = mpsc::channel();
+        let (dropped_tx, dropped_rx) = mpsc::channel();
+
+        retain_notification_handle_until_closed(DropSignal(dropped_tx), move |handle| {
+            let _ = close_rx.recv();
+            drop(handle);
+        });
+
+        assert!(matches!(dropped_rx.try_recv(), Err(TryRecvError::Empty)));
+        close_tx.send(()).unwrap();
+        dropped_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    }
 
     #[test]
     fn formats_completion_messages_and_skips_non_terminal_states() {
